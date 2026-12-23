@@ -41,8 +41,8 @@
   #month nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
   #month nav button { min-width: 44px; min-height: 44px; }
   #month nav button:disabled { color: #333; cursor: default; }
-  #cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
-  #cal span { color: var(--dim); font-size: 12px; text-align: center; padding-bottom: 4px; }
+  #cal { display: grid; grid-template-columns: 20px repeat(6, 1fr); gap: 5px; max-width: 330px; margin: 0 auto; touch-action: pan-y; }
+  #cal span { color: var(--dim); font-size: 12px; align-self: center; grid-column: 1; }
   #cal .day { border-radius: 6px; font-size: 14px; font-variant-numeric: tabular-nums; }
   #cal .day:disabled { color: #444; }
 
@@ -183,15 +183,18 @@ function drawMonth() {
   $('all').textContent = monthName(month, { month: 'long', year: 'numeric' }) + ' ×';
   $('prev').disabled = month <= first().slice(0, 7);
   $('next').disabled = month >= lastMonth();
-  const cells = [...'smtwtfs'].map((letter) => {
+  // Same layout as the main grid: weeks run left to right, Sunday on top.
+  const offset = at(month + '-01').getDay();
+  const cells = [...'smtwtfs'].map((letter, i) => {
     const span = document.createElement('span');
     span.textContent = letter;
+    span.style.gridRow = i + 1;
     return span;
   });
   for (const d = at(month + '-01'); key(d).startsWith(month); d.setDate(d.getDate() + 1)) {
     const b = dayButton(key(d));
     b.textContent = d.getDate();
-    if (d.getDate() === 1) b.style.gridColumnStart = d.getDay() + 1;
+    b.style.gridArea = `${d.getDay() + 1} / ${Math.floor((offset + d.getDate() - 1) / 7) + 2}`;
     cells.push(b);
   }
   $('cal').replaceChildren(...cells);
@@ -280,6 +283,14 @@ $('grid').onclick = $('cal').onclick = (e) => {
 $('all').onclick = () => showMonth(null);
 $('prev').onclick = () => showMonth(shiftMonth(month, -1));
 $('next').onclick = () => showMonth(shiftMonth(month, 1));
+// Swiping the month sideways moves to the next or previous one.
+let touch;
+$('month').addEventListener('touchstart', (e) => { touch = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
+$('month').addEventListener('touchend', (e) => {
+  if (!touch) return;
+  const x = e.changedTouches[0].clientX - touch.clientX, y = e.changedTouches[0].clientY - touch.clientY;
+  if (Math.abs(x) > 50 && Math.abs(x) > Math.abs(y) * 1.5) $(x < 0 ? 'next' : 'prev').click();
+});
 $('kind').onclick = () => setOver(!over);
 $('value').oninput = (e) => {
   if (e.target.value.includes('-')) setOver(true);
