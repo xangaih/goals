@@ -1,14 +1,6 @@
 import { isLoggedIn } from '../lib/auth.js';
+import { isDate, json } from '../lib/http.js';
 import { readDays, setDay } from '../lib/store.js';
-
-const json = (data, status = 200) =>
-  Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
-
-const isDate = (text) => {
-  if (typeof text !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(text)) return false;
-  const date = new Date(`${text}T00:00:00Z`);
-  return !isNaN(date) && date.toISOString().startsWith(text);
-};
 
 export async function GET(request) {
   if (!isLoggedIn(request)) return json({ error: 'login' }, 401);

@@ -54,6 +54,12 @@
   #save { padding: 10px 0; }
   #save:disabled { color: var(--dim); }
   #error { color: var(--red); text-align: center; margin-top: 16px; min-height: 21px; }
+
+  #stats { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; max-width: 380px; margin: 0 auto; }
+  #stats label { text-align: center; color: var(--dim); font-size: 13px; }
+  #stats input { width: 100%; padding: 8px 0; text-align: center; font-size: 22px; color: #f2f2f2; outline: 0; font-variant-numeric: tabular-nums; }
+  #stats input:focus { box-shadow: 0 1px #fff; }
+  #stats small { display: block; font-size: 13px; min-height: 19px; }
   @media (max-width: 640px) { body { padding: 24px 14px; } #app { gap: 40px; } #grid { --cell: 24px; --gap: 4px; } #entry { gap: 14px; } #date { min-width: 0; } #kind { min-width: 56px; } }
 </style>
 </head>
@@ -88,6 +94,11 @@
     </form>
     <p id="error" role="alert"></p>
   </div>
+  <section id="stats">
+    <label><input name="weight" inputmode="decimal" enterkeyhint="done" placeholder="–" autocomplete="off" maxlength="6">weight<small></small></label>
+    <label><input name="bf" inputmode="decimal" enterkeyhint="done" placeholder="–" autocomplete="off" maxlength="6">body fat %<small></small></label>
+    <label><input name="bench" inputmode="decimal" enterkeyhint="done" placeholder="–" autocomplete="off" maxlength="6">bench pr<small></small></label>
+  </section>
 </main>
 
 <script>
@@ -104,7 +115,7 @@ const at = (k) => new Date(k + 'T12:00');
 const monthName = (m, options) => at(m + '-01').toLocaleDateString('en', options).toLowerCase();
 const shiftMonth = (m, by) => { const d = at(m + '-01'); d.setMonth(d.getMonth() + by); return key(d).slice(0, 7); };
 
-let days = {}, selected = today(), over = false, month = null, drawnOn;
+let days = {}, stats = {}, selected = today(), over = false, month = null, drawnOn;
 
 // The first square: Dec 22, or the earliest logged day if that is older.
 const first = () => [START, today(), ...Object.keys(days)].sort()[0];
@@ -208,8 +219,19 @@ function scrollToDay(k) {
   $('scroll').scrollLeft = cell.offsetLeft - $('scroll').clientWidth / 2;
 }
 
+const statInputs = document.querySelectorAll('#stats input');
+const statDates = (name) => Object.keys(stats[name] ?? {}).sort();
+
+// Shows the latest value, with the change since the first one underneath.
+function drawStat(input) {
+  const dates = statDates(input.name), entries = stats[input.name];
+  const last = entries?.[dates.at(-1)], change = Math.round((last - entries?.[dates[0]]) * 10) / 10;
+  input.value = last ?? '';
+  input.parentElement.querySelector('small').textContent = change ? (change > 0 ? '+' : '−') + Math.abs(change) : '';
+}
+
 async function open() {
-  const r = await fetch('/api/days');
+  const [r, s] = await Promise.all([fetch('/api/days'), fetch('/api/stats')]);
   if (r.status === 401) {
     $('app').hidden = true;
     $('login').hidden = false;
@@ -218,17 +240,20 @@ async function open() {
   }
   $('login').hidden = true;
   $('app').hidden = false;
-  if (!r.ok) throw new Error('load');
+  if (!r.ok || !s.ok) throw new Error('load');
   days = await r.json();
+  stats = await s.json();
+  statInputs.forEach(drawStat);
   draw();
   select(today());
   if (!month) scrollToDay(selected);
 }
 // Saving stays off when loading failed, so nothing is entered against missing data.
-const start = () => open().then(() => { $('save').disabled = false; }, () => {
+const canSave = (yes) => [$('save'), ...statInputs].forEach((el) => { el.disabled = !yes; });
+const start = () => open().then(() => canSave(true), () => {
   $('login').hidden = true;
   $('app').hidden = false;
-  $('save').disabled = true;
+  canSave(false);
   $('error').textContent = "couldn't load, refresh";
 });
 
@@ -285,6 +310,32 @@ $('entry').onsubmit = async (e) => {
     $('save').disabled = false;
   }
 };
+
+// Stats save on enter or when leaving the field. Emptying one removes its latest entry.
+for (const input of statInputs) {
+  input.onkeydown = (e) => { if (e.key === 'Enter') input.blur(); };
+  input.onfocus = () => input.select();
+  input.oninput = () => { input.value = input.value.replace(',', '.').replace(/[^\d.]/g, ''); };
+  input.onchange = async () => {
+    const value = input.value === '' ? null : Math.round(Number(input.value) * 10) / 10;
+    const date = value === null ? statDates(input.name).at(-1) : today();
+    $('error').textContent = '';
+    if (!date) return drawStat(input);
+    try {
+      const r = await fetch('/api/stats', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: input.name, date, value }),
+      });
+      if (r.status === 401) return start();
+      if (!r.ok) throw new Error('save');
+      stats[input.name] = (await r.json())[input.name];
+      drawStat(input);
+    } catch {
+      $('error').textContent = "didn't save, try again";
+    }
+  };
+}
 
 // A tab left open overnight moves on to the new day.
 document.addEventListener('visibilitychange', () => {
