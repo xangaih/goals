@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<meta name="robots" content="noindex">
+<title>deficit</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%2339d353'/></svg>">
+<style>
+  :root { color-scheme: dark; --dim: #7d7d7d; --line: #2a2a2a; --empty: #161616; --green: #39d353; --red: #f8514b; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body { min-height: 100dvh; background: #000; color: #f2f2f2; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; place-items: center; padding: 32px 20px; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 1px solid #fff; outline-offset: 3px; }
+
+  #login { width: 100%; max-width: 240px; display: grid; gap: 20px; }
+  #login input, #value { border-bottom: 1px solid var(--line); font-size: 16px; padding: 10px 0; outline: 0; width: 100%; }
+  #login input:focus, #value:focus { border-color: #fff; }
+  #login button { text-align: left; padding: 10px 0; }
+  .wrong input { border-color: var(--red) !important; }
+
+  #app { width: 100%; max-width: 900px; min-width: 0; display: grid; gap: 56px; grid-template-columns: minmax(0, 1fr); }
+  header { text-align: center; }
+  #total { font-size: clamp(56px, 15vw, 128px); font-weight: 600; letter-spacing: -.045em; line-height: 1; font-variant-numeric: tabular-nums; }
+  #label { color: var(--dim); margin-top: 12px; }
+
+  #scroll { overflow-x: auto; scrollbar-width: none; padding: 4px; }
+  #scroll::-webkit-scrollbar { display: none; }
+  #grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, auto); grid-auto-columns: minmax(13px, 1fr); gap: 3px; }
+  #grid button { aspect-ratio: 1; border-radius: 2px; background: var(--empty); }
+  #grid button:hover { filter: brightness(1.4); }
+  #grid button[aria-pressed=true] { outline: 1px solid #fff; outline-offset: 1px; }
+
+  #entry { display: flex; align-items: baseline; justify-content: center; gap: 20px; }
+  #date { color: var(--dim); white-space: nowrap; min-width: 88px; text-align: right; }
+  #value { width: 100px; font-size: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+  #kind { min-width: 60px; padding: 10px 0; text-align: left; color: var(--green); }
+  #kind.over { color: var(--red); }
+  #save { padding: 10px 0; }
+  #save:disabled { color: var(--dim); }
+  #error { color: var(--red); text-align: center; margin-top: 16px; min-height: 21px; }
+  @media (max-width: 480px) { #entry { gap: 14px; } #date { min-width: 0; } #kind { min-width: 56px; } }
+</style>
+</head>
+<body>
+
+<form id="login" hidden>
+  <input name="name" placeholder="name" aria-label="name" autocomplete="username" autocapitalize="none" required>
+  <input name="password" type="password" placeholder="password" aria-label="password" autocomplete="current-password" required>
+  <button>enter</button>
+</form>
+
+<main id="app" hidden>
+  <header>
+    <h1 id="total"></h1>
+    <p id="label"></p>
+  </header>
+  <div id="scroll"><div id="grid"></div></div>
+  <div>
+    <form id="entry">
+      <span id="date"></span>
+      <input id="value" inputmode="numeric" placeholder="0" aria-label="calories" autocomplete="off" maxlength="7">
+      <button type="button" id="kind" title="switch deficit / surplus"></button>
+      <button id="save">save</button>
+    </form>
+    <p id="error" role="alert"></p>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const GREENS = ['#0e4429', '#006d32', '#26a641', '#39d353'];
+const REDS = ['#4a1210', '#7d1a17', '#c0322c', '#f8514b'];
+const WEEKS = 53;
+
+const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const today = () => key(new Date());
+const nice = (k) => k === today() ? 'today' : new Date(k + 'T12:00').toLocaleDateString('en', { month: 'short', day: 'numeric' });
+const shade = (v) => (v < 0 ? REDS : GREENS)[Math.min(3, Math.floor(Math.abs(v) / 250))];
+
+let days = {}, selected = today(), over = false, drawnOn;
+
+function setOver(v) {
+  over = v;
+  $('kind').textContent = v ? 'surplus' : 'deficit';
+  $('kind').classList.toggle('over', v);
+}
+
+function select(k) {
+  selected = k;
+  const v = days[k];
+  $('date').textContent = nice(k);
+  $('value').value = v === undefined ? '' : Math.abs(v);
+  $('error').textContent = '';
+  setOver(v < 0);
+  for (const b of $('grid').children) b.setAttribute('aria-pressed', b.dataset.k === k);
+}
+
+function draw() {
+  drawnOn = today();
+  const total = Object.values(days).reduce((a, b) => a + b, 0);
+  $('total').textContent = Math.abs(total).toLocaleString('en');
+  $('total').style.color = total < 0 ? 'var(--red)' : '';
+  $('label').textContent = total < 0 ? 'calorie surplus' : 'calorie deficit';
+
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() - (WEEKS - 1) * 7, 12);
+  const cells = [];
+  for (; key(d) <= drawnOn; d.setDate(d.getDate() + 1)) {
+    const k = key(d), v = days[k], b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.k = k;
+    b.title = nice(k) + (v === undefined ? '' : ` · ${Math.abs(v).toLocaleString('en')} ${v < 0 ? 'surplus' : 'deficit'}`);
+    b.setAttribute('aria-label', b.title);
+    if (v !== undefined) b.style.background = shade(v);
+    cells.push(b);
+  }
+  $('grid').replaceChildren(...cells);
+}
+
+async function open() {
+  const r = await fetch('/api/days');
+  if (r.status === 401) {
+    $('app').hidden = true;
+    $('login').hidden = false;
+    $("login").elements.name.focus();
+    return;
+  }
+  $('login').hidden = true;
+  $('app').hidden = false;
+  if (!r.ok) throw new Error('load');
+  days = await r.json();
+  draw();
+  select(today());
+  $('scroll').scrollLeft = $('scroll').scrollWidth;
+}
+// Saving stays off when loading failed, so nothing is entered against missing data.
+const start = () => open().then(() => { $('save').disabled = false; }, () => {
+  $('login').hidden = true;
+  $('app').hidden = false;
+  $('save').disabled = true;
+  $('error').textContent = "couldn't load, refresh";
+});
+
+$('login').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  f.classList.remove('wrong');
+  const r = await fetch('/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: f.elements.name.value, password: f.elements.password.value }),
+  }).catch(() => null);
+  if (r?.ok) { f.reset(); start(); } else f.classList.add('wrong');
+};
+$('login').oninput = () => $('login').classList.remove('wrong');
+
+$('grid').onclick = (e) => {
+  if (!e.target.dataset.k) return;
+  select(e.target.dataset.k);
+  $('value').focus();
+};
+$('kind').onclick = () => setOver(!over);
+$('value').oninput = (e) => {
+  if (e.target.value.includes('-')) setOver(true);
+  e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5);
+};
+
+$('entry').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('value').value, date = selected;
+  const value = text === '' ? null : over ? -Number(text) || 0 : Number(text);
+  $('save').disabled = true;
+  $('error').textContent = '';
+  try {
+    const r = await fetch('/api/days', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date, value }),
+    });
+    if (r.status === 401) return start();
+    if (!r.ok) throw new Error('save');
+    days = await r.json();
+    draw();
+    select(selected);
+    $('value').blur();
+  } catch {
+    $('error').textContent = "didn't save, try again";
+  } finally {
+    $('save').disabled = false;
+  }
+};
+
+// A tab left open overnight moves on to the new day.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && drawnOn && drawnOn !== today()) start();
+});
+
+start();
+</script>
+</body>
+</html>
